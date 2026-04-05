@@ -1,0 +1,216 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "${FORWARD_HTTPS_PORT:-443}:443"
+      - "${FORWARD_HTTP_PORT:-80}:80"
+      - "${FORWARD_MOBILE_PORT:-8080}:8080"
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile
+      - ./docker/certs:/etc/caddy/certs:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-saas.test}
+    depends_on:
+      - nginx
+      - vue
+      - react
+      - reverb
+    networks:
+      - saas
+
+  nginx:
+    image: nginx:alpine
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf
+      - ./backend:/var/www/html
+    depends_on:
+      - php
+    networks:
+      - saas
+
+  php:
+    build:
+      context: ./docker/php
+      dockerfile: Dockerfile
+    volumes:
+      - ./backend:/var/www/html
+    depends_on:
+      pgsql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - saas
+
+  # Forge daemon: php artisan reverb:start --host=0.0.0.0 --port=8080
+  reverb:
+    build:
+      context: ./docker/php
+      dockerfile: Dockerfile
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    volumes:
+      - ./backend:/var/www/html
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - saas
+
+  # Queue worker: processes webhooks, generation jobs, push notifications
+  horizon:
+    build:
+      context: ./docker/php
+      dockerfile: Dockerfile
+    command: php artisan horizon
+    volumes:
+      - ./backend:/var/www/html
+    depends_on:
+      pgsql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - saas
+
+  vue:
+    build:
+      context: ./clients/vue
+      dockerfile: ../../docker/vue/Dockerfile
+    volumes:
+      - ./clients/vue:/app
+      - vue-node-modules:/app/node_modules
+    environment:
+      - APP_DOMAIN=${APP_DOMAIN:-saas.test}
+      - FORWARD_HTTPS_PORT=${FORWARD_HTTPS_PORT:-443}
+    networks:
+      - saas
+
+  react:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    volumes:
+      - ./clients/react:/app
+      - react-node-modules:/app/node_modules
+    environment:
+      - APP_DOMAIN=${APP_DOMAIN:-saas.test}
+      - FORWARD_HTTPS_PORT=${FORWARD_HTTPS_PORT:-443}
+    networks:
+      - saas
+
+  pgsql:
+    image: 'postgres:18-alpine'
+    ports:
+      - '${FORWARD_DB_PORT:-5432}:5432'
+    environment:
+      PGPASSWORD: '${DB_PASSWORD:-secret}'
+      POSTGRES_DB: '${DB_DATABASE:-saas}'
+      POSTGRES_USER: '${DB_USERNAME:-sail}'
+      POSTGRES_PASSWORD: '${DB_PASSWORD:-secret}'
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - 'saas-pgsql:/var/lib/postgresql/data/pgdata'
+    networks:
+      - saas
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-d", "${DB_DATABASE:-saas}", "-U", "${DB_USERNAME:-sail}"]
+      retries: 3
+      timeout: 5s
+
+  redis:
+    image: 'redis:alpine'
+    command: redis-server --requirepass "${REDIS_PASSWORD:-secret}"
+    ports:
+      - '${FORWARD_REDIS_PORT:-6379}:6379'
+    volumes:
+      - 'saas-redis:/data'
+    networks:
+      - saas
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-secret}", "ping"]
+      retries: 3
+      timeout: 5s
+
+  mailpit:
+    image: 'axllent/mailpit:latest'
+    ports:
+      - '${FORWARD_MAILPIT_PORT:-1025}:1025'
+      - '${FORWARD_MAILPIT_DASHBOARD_PORT:-8025}:8025'
+    networks:
+      - saas
+
+  pgadmin:
+    image: 'dpage/pgadmin4:latest'
+    ports:
+      - '${FORWARD_PGADMIN_PORT:-5050}:80'
+    environment:
+      PGADMIN_DEFAULT_EMAIL: '${PGADMIN_DEFAULT_EMAIL:-admin@saas.test}'
+      PGADMIN_DEFAULT_PASSWORD: '${PGADMIN_DEFAULT_PASSWORD:-secret}'
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: 'False'
+    volumes:
+      - 'saas-pgadmin:/var/lib/pgadmin'
+    depends_on:
+      pgsql:
+        condition: service_healthy
+    networks:
+      - saas
+
+  meilisearch:
+    image: 'getmeili/meilisearch:latest'
+    ports:
+      - '${FORWARD_MEILISEARCH_PORT:-7700}:7700'
+    environment:
+      MEILI_NO_ANALYTICS: '${MEILISEARCH_NO_ANALYTICS:-false}'
+    volumes:
+      - 'saas-meilisearch:/meili_data'
+    networks:
+      - saas
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--spider", "http://127.0.0.1:7700/health"]
+      retries: 3
+      timeout: 5s
+
+  minio:
+    image: 'minio/minio:latest'
+    ports:
+      - '${FORWARD_MINIO_PORT:-9000}:9000'
+      - '${FORWARD_MINIO_CONSOLE_PORT:-9001}:9001'
+    environment:
+      MINIO_ROOT_USER: '${MINIO_ROOT_USER:-minioadmin}'
+      MINIO_ROOT_PASSWORD: '${MINIO_ROOT_PASSWORD:-minioadmin}'
+    volumes:
+      - 'saas-minio:/data/minio'
+    networks:
+      - saas
+    command: server /data/minio --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      retries: 3
+      timeout: 5s
+
+networks:
+  saas:
+    driver: bridge
+
+volumes:
+  saas-pgsql:
+    driver: local
+  saas-redis:
+    driver: local
+  saas-meilisearch:
+    driver: local
+  caddy-data:
+    driver: local
+  caddy-config:
+    driver: local
+  vue-node-modules:
+    driver: local
+  react-node-modules:
+    driver: local
+  saas-pgadmin:
+    driver: local
+  saas-minio:
+    driver: local

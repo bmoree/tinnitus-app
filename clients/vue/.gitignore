@@ -1,0 +1,13 @@
+/node_modules/
+/dist/
+
+# Playwright test output
+/test-results/
+/playwright-report/
+
+# Capacitor generated native projects (created by npx cap add ios/android)
+/ios/
+/android/
+# But keep native config patches
+!/android/app/src/main/res/xml/network_security_config.xml
+!/android/app/src/main/AndroidManifest.xml

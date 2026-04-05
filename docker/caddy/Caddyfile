@@ -1,0 +1,77 @@
+{
+    auto_https off
+}
+
+(security_headers) {
+    header {
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+        X-Frame-Options "DENY"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        -Server
+    }
+}
+
+https://api.{$APP_DOMAIN} {
+    tls /etc/caddy/certs/cert.pem /etc/caddy/certs/cert-key.pem
+
+    import security_headers
+
+    reverse_proxy nginx:80
+}
+
+https://vue.{$APP_DOMAIN} {
+    tls /etc/caddy/certs/cert.pem /etc/caddy/certs/cert-key.pem
+
+    import security_headers
+
+    reverse_proxy vue:5173
+
+    # WebSocket proxy for Vite HMR
+    @websocket {
+        header Connection *Upgrade*
+        header Upgrade websocket
+    }
+    reverse_proxy @websocket vue:5173
+}
+
+https://react.{$APP_DOMAIN} {
+    tls /etc/caddy/certs/cert.pem /etc/caddy/certs/cert-key.pem
+
+    import security_headers
+
+    reverse_proxy react:5174
+
+    # WebSocket proxy for Vite HMR
+    @websocket {
+        header Connection *Upgrade*
+        header Upgrade websocket
+    }
+    reverse_proxy @websocket react:5174
+}
+
+https://ws.{$APP_DOMAIN} {
+    tls /etc/caddy/certs/cert.pem /etc/caddy/certs/cert-key.pem
+
+    import security_headers
+
+    reverse_proxy reverb:8080
+}
+
+# Mobile dev: Capacitor app on Android emulator reaches host at 10.0.2.2
+# Plain HTTP — no TLS needed for local dev (avoids self-signed cert issues in WebView)
+# Access via: http://10.0.2.2:8080 (emulator) or http://localhost:8080 (iOS simulator)
+:8080 {
+    handle /api/* {
+        reverse_proxy nginx:80
+    }
+
+    handle /broadcasting/* {
+        reverse_proxy nginx:80
+    }
+
+    handle {
+        reverse_proxy vue:5173
+    }
+}

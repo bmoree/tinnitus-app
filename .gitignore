@@ -1,0 +1,22 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Docker
+docker/certs/
+
+# Environment (root level)
+.env
+
+# Build output
+dist/
+
+# PHP/test artifacts
+default.profraw
+backend/.phpunit.result.cache
